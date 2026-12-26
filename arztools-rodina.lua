@@ -12,8 +12,8 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(82)
-script_version("1.9.5")
+script_version_number(83)
+script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
 require("sampfuncs")
@@ -30045,8 +30045,13 @@ end
 
 -- Отметки на диске переживают перезапуск: окно показываем один раз на версию,
 -- а загрузку одной и той же версии пробуем не больше двух раз
+-- путь без хвостов .bak: отметки и установка всегда относятся к основному файлу
+function update.basePath()
+	return (thisScript().path:gsub("%.bak",""))
+end
+
 function update.readMark(name)
-	local file=io.open(thisScript().path.."."..name,"rb")
+	local file=io.open(update.basePath().."."..name,"rb")
 	if not file then return 0,0 end
 	local data=file:read("*a") or ""
 	file:close()
@@ -30055,7 +30060,7 @@ function update.readMark(name)
 end
 
 function update.writeMark(name,build,count)
-	local file=io.open(thisScript().path.."."..name,"wb")
+	local file=io.open(update.basePath().."."..name,"wb")
 	if not file then return false end
 	file:write(("%d %d"):format(build,count))
 	file:close()
@@ -30153,30 +30158,35 @@ function update.download()
 		if not body:find("script_version_number("..build..")",1,true) then return fail("номер версии в файле не совпадает с version.json") end
 		if not loadstring(body) then return fail("в файле синтаксическая ошибка") end
 
-		local path=thisScript().path
-		local fresh,backup=path..".new",path..".bak"
-		local file=io.open(fresh,"wb")
-		if not file then return fail("нет доступа на запись") end
-		local written=file:write(body)
-		local closed=file:close()
-		if not written or not closed then
-			os.remove(fresh)
+		-- Запущенный файл нельзя переименовывать: лоадер следует за переименованием
+		-- и при перезагрузке запускает старую копию .bak. Поэтому пишем поверх.
+		local path=update.basePath()
+		local function save(target,data)
+			local file=io.open(target,"wb")
+			if not file then return false end
+			local written=file:write(data)
+			local closed=file:close()
+			return (written and closed) and true or false
+		end
+		local file=io.open(path,"rb")
+		if not file then return fail("не удалось прочитать старую версию") end
+		local old=file:read("*a")
+		file:close()
+		if not old or not save(path..".bak",old) then return fail("не удалось сохранить старую версию") end
+		if not save(path,body) then
+			save(path,old)
 			return fail("не удалось записать файл")
-		end
-		os.remove(backup)
-		if not os.rename(path,backup) then
-			os.remove(fresh)
-			return fail("не удалось сохранить старую версию")
-		end
-		if not os.rename(fresh,path) then
-			os.rename(backup,path)
-			return fail("не удалось заменить файл")
 		end
 		print(("[RM] UPDATE-LOAD: версия %d записана в %s"):format(build,path))
 		var_0_24.netlog(1,tag,"Обновление установлено, перезапуск..")
 		lua_thread.create(function()
 			wait(500)
-			thisScript():reload()
+			if thisScript().path==path then
+				thisScript():reload()
+			else
+				script.load(path)
+				thisScript():unload()
+			end
 		end)
 	end,function()
 		fail("ошибка сети")
