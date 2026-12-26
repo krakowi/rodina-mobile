@@ -12,12 +12,15 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(79)
-script_version("1.9.2")
+script_version_number(80)
+script_version("1.9.3")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
 require("sampfuncs")
 require("widgets")
+
+-- в LuaJIT нет table.unpack, есть только unpack
+table.unpack = table.unpack or unpack
 
 -- ============================================================================
 --  RODINA MOBILE COMPAT LAYER
