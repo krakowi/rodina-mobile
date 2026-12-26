@@ -12,8 +12,8 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(80)
-script_version("1.9.3")
+script_version_number(81)
+script_version("1.9.4")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
 require("sampfuncs")
@@ -30043,6 +30043,25 @@ function update.PublicHttpCode(status)
 	return status and status==math.floor(status) and status>=100 and status<=599 and ("HTTP-%d"):format(status) or nil
 end
 
+-- Отметки на диске переживают перезапуск: окно показываем один раз на версию,
+-- а загрузку одной и той же версии пробуем не больше двух раз
+function update.readMark(name)
+	local file=io.open(thisScript().path.."."..name,"rb")
+	if not file then return 0,0 end
+	local data=file:read("*a") or ""
+	file:close()
+	local build,count=data:match("^(%d+) (%d+)")
+	return tonumber(build) or 0,tonumber(count) or 0
+end
+
+function update.writeMark(name,build,count)
+	local file=io.open(thisScript().path.."."..name,"wb")
+	if not file then return false end
+	file:write(("%d %d"):format(build,count))
+	file:close()
+	return true
+end
+
 function update.check()
 	local tag="UPDATE-CHECK"
 	local url="https://raw.githubusercontent.com/krakowi/rodina-mobile/main/version.json"
@@ -30088,7 +30107,11 @@ function update.check()
 		update.ok=true
 		if latest>scr.version_num then
 			update.build,update.version,update.info=latest,version,changes
-			update.win.v=true
+			if update.readMark("seen")~=latest then
+				update.win.v=true
+				update.writeMark("seen",latest,1)
+			end
+			print(("[RM] UPDATE-CHECK: установлена %d, доступна %d, файл %s"):format(scr.version_num,latest,thisScript().path))
 			var_0_24.netlog(1,tag,"Доступна новая подписанная версия")
 			update.download()
 		else
@@ -30106,12 +30129,20 @@ end
 
 function update.download()
 	if update.process or update.build<=scr.version_num then return false end
+	local triedBuild,tries=update.readMark("tries")
+	if triedBuild~=update.build then tries=0 end
+	if tries>=2 then
+		print(("[RM] UPDATE-LOAD: версия %d уже загружалась %d раза, но работает %d. Повтор отключён"):format(update.build,tries,scr.version_num))
+		return false
+	end
+	update.writeMark("tries",update.build,tries+1)
 	update.process=true
 	local tag="UPDATE-LOAD"
 	local url="https://raw.githubusercontent.com/krakowi/rodina-mobile/main/arztools-rodina.lua"
 	local build=update.build
 	local function fail(reason)
 		update.process=false
+		print("[RM] UPDATE-LOAD: не установлено: "..reason)
 		var_0_24.netlog(2,tag,"Обновление не установлено: "..reason)
 	end
 	var_0_24.netlog(0,tag,"Загрузка новой версии..")
@@ -30141,6 +30172,7 @@ function update.download()
 			os.rename(backup,path)
 			return fail("не удалось заменить файл")
 		end
+		print(("[RM] UPDATE-LOAD: версия %d записана в %s"):format(build,path))
 		var_0_24.netlog(1,tag,"Обновление установлено, перезапуск..")
 		lua_thread.create(function()
 			wait(500)
