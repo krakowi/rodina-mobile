@@ -12,8 +12,8 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(81)
-script_version("1.9.4")
+script_version_number(82)
+script_version("1.9.5")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
 require("sampfuncs")
@@ -39352,6 +39352,34 @@ function var_0_8.CenterReportOnAppearance()
 	return height,width
 end
 
+-- Пока вводится ответ, окно репорта поднимается так, чтобы поле было выше клавиатуры
+function var_0_8.PlaceReportAboveKeyboard(viewHeight)
+	local raw,frame=var_0_8._mimgui,var_0_8.GetFrameCount()
+	local lift=report.lift
+	if not lift or frame>lift.frame+1 then lift={hold=0};report.lift=lift end
+	lift.frame=frame
+	lift.raised=false
+	if os.clock()<lift.hold and lift.offset then
+		if not lift.baseY then lift.baseX,lift.baseY=lift.x,lift.y end
+		local y=math.min(lift.baseY,viewHeight*0.40-lift.offset)
+		raw.SetNextWindowPos(raw.ImVec2(lift.baseX,y),var_0_8.Cond.Always)
+		lift.raised=true
+	elseif lift.baseY then
+		raw.SetNextWindowPos(raw.ImVec2(lift.baseX,lift.baseY),var_0_8.Cond.Always)
+		lift.baseX,lift.baseY=nil,nil
+	end
+end
+
+function var_0_8.TrackReportInput()
+	local raw,lift=var_0_8._mimgui,report.lift
+	if not lift then return end
+	local window=raw.GetWindowPos()
+	lift.x,lift.y=window.x,window.y
+	lift.offset=raw.GetItemRectMax().y-window.y
+	-- задержка и удержание пальца нужны, чтобы окно не уехало из-под нажатия на кнопку
+	if raw.IsItemActive() or (lift.raised and raw.IsMouseDown(0)) then lift.hold=os.clock()+0.4 end
+end
+
 function var_0_8.ClampReportWindow(viewWidth,viewHeight)
 	local m,raw=var_0_8,var_0_8._mimgui
 	local p,s=raw.GetWindowPos(),raw.GetWindowSize()
@@ -39461,8 +39489,9 @@ function reportDraw()
 	-- global report scale fixed; text/AI animation cannot shrink the parent.
 	local canvasHeight=COMPAT.ReportWindowHeight(#report.otvet)
 	var_0_8.SetNextWindowSize(var_0_8.ImVec2(canvas.x,canvasHeight),var_0_8.Cond.Always)
+	var_0_8.PlaceReportAboveKeyboard(reportViewportHeight)
 	var_0_8.Begin(var_1_0, _, var_0_8.WindowFlags.NoTitleBar + var_0_8.WindowFlags.NoCollapse + var_0_8.WindowFlags.NoResize)
-	var_0_8.ClampReportWindow(reportViewportWidth,reportViewportHeight)
+	if not report.lift.raised then var_0_8.ClampReportWindow(reportViewportWidth,reportViewportHeight) end
 	local reportGap=var_0_8.GetStyle().ItemSpacing.y
 	local footerY=canvasHeight-10-30-2*reportGap-3
 	var_0_8.PushFont(fontC[20])
@@ -39614,6 +39643,7 @@ function reportDraw()
 			check.buffer_cursor = nil
 		end
 	end))
+	var_0_8.TrackReportInput()
 
 	if report.do_keyboard_focus and var_0_8.IsItemVisible() then
 		report.do_keyboard_focus = false
@@ -45027,7 +45057,7 @@ function var_0_22.onServerMessage(arg_1_0, arg_1_1)
 		local var_1_57 = var_0_24.last_reports[var_1_46]
 
 		if var_1_57 ~= nil and show_questions.v and var_0_24.game_focused and not var_1_56 then
-			local var_1_58 = join_color(255, var_1_51[1] * 255, var_1_51[2] * 255, var_1_51[3] * 255)
+			local var_1_58 = join_rgb(var_1_51[1] * 255, var_1_51[2] * 255, var_1_51[3] * 255) -- без альфы: лоадер сам переводит RRGGBB
 
 			sampAddChatMessage(arg_1_1, var_1_58)
 			sampAddChatMessage(("Вопрос: {%06X}%s"):format(var_1_54, var_1_57.text), var_1_58)
