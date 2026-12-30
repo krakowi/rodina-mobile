@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(91)
+script_version_number(92)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -14825,7 +14825,6 @@ report.dialog_busy = false
 report.skip_status = 0
 report.is_demo = false
 report.list_h = 0
-report.do_keyboard_focus = false
 report.do_scroll_reset = false
 report.is_focused = false
 report.queue = {}
@@ -14934,7 +14933,6 @@ function reportDemo(arg_1_0)
 	report.timer = os.clock()
 	report.temp = nil
 	report.do_scroll_reset = true
-	report.do_keyboard_focus = true
 	report.is_demo = true
 	report.translations = {
 		orig = report.text,
@@ -21626,7 +21624,10 @@ go.click();return 'enter'})()]]
 			loaded = true
 			pcall(function()
 				local saved = decodeJson(readFile(DIR .. "/settings.json"))
-				if type(saved) == "table" and saved.skipaddspawn ~= nil then skipaddspawn.v = saved.skipaddspawn end
+				if type(saved) ~= "table" then return end
+				if saved.skipaddspawn ~= nil then skipaddspawn.v = saved.skipaddspawn end
+				local list = type(saved.killlist) == "table" and saved.killlist.custom
+				if type(list) == "table" and list.state ~= nil then kill.custom.state.v = list.state end
 			end)
 		end
 		COMPAT.SpawnPick(skipaddspawn.v and not sampIsLocalPlayerSpawned())
@@ -23760,6 +23761,15 @@ function COMPAT.HudMeasureWindow(pos)
 	box.w, box.h = sz.x, sz.y
 end
 
+-- The place where a window of the last measured size is whole on the screen. The saved one is not changed.
+function COMPAT.HudWindowPos(pos, px, py, x, y, w, h)
+	local box = COMPAT.hudMeasurements[pos]
+	x, y = tonumber(x or pos.x or pos[1]) or 0, tonumber(y or pos.y or pos[2]) or 0
+	w, h = w or box and box.w or 0, h or box and box.h or 0
+	-- One that is larger than the screen keeps its upper left corner in sight.
+	return var_0_8.ImVec2(math.max(0, math.min(x - w * px, SW - w)) + w * px, math.max(0, math.min(y - h * py, SH - h)) + h * py)
+end
+
 function COMPAT.HudPlacementGeometry(e, sw, sh, scale)
 	local margin = math.max(3, math.min(8*scale, sw*.035, sh*.035))
 	local w = math.max(1, math.min(e.w, sw-2*margin))
@@ -23925,6 +23935,11 @@ function COMPAT.StartHudEditor(key)
 	end
 	if not ed.sel then return false end
 	COMPAT.HudElementRead(ed.sel)
+	local x, y, w, h = COMPAT.HudElementBox(ed.sel)
+	if x < 0 or y < 0 or x + w > SW or y + h > SH then
+		ed.sw, ed.sh = SW, SH
+		COMPAT.HudEditorKeep(ed, ed.sel, ed.sel.cx, ed.sel.cy)
+	end
 	COMPAT.hudPlacement = ed
 	win.main.v = false
 	var_0_8.ShowCursor = true
@@ -25375,9 +25390,11 @@ function reconQueueDraw()
 		var_0_24.cursor = false
 	end
 
-	local var_1_8 = var_0_8.GetWindowPos()
-
-	quick.s.qre_win_pos = string.format("%d:%d", var_1_8.x, var_1_8.y)
+	local raw = var_0_8._mimgui
+	local at, size = raw.GetWindowPos(), raw.GetWindowSize()
+	local fit = COMPAT.HudWindowPos({ at.x, at.y }, 0, 0, nil, nil, size.x, size.y)
+	quick.s.qre_win_pos = string.format("%d:%d", fit.x, fit.y)
+	if not var_0_8.IsMouseDown(0) and (math.abs(fit.x - at.x) >= 1 or math.abs(fit.y - at.y) >= 1) then COMPAT.queueMoved = true end
 
 	var_0_8.End()
 end
@@ -29530,7 +29547,7 @@ function statsDraw()
 	local statsWidth=var_0_8.MonitoringStatsWidth(COMPAT.sw,COMPAT.scale)
 	local statsHeight,statsLayoutKey=var_0_8.MonitoringStatsHeight(statsWidth,stats.info,stats.bg.v)
 	var_0_8.SetNextWindowSize(var_0_8.ImVec2(statsWidth,statsHeight),var_0_8.Cond.Always)
-	var_0_8.SetNextWindowPos(var_0_8.ImVec2(stats.pos.x, stats.pos.y), var_0_8.Cond.Always, var_0_8.ImVec2(0, 1))
+	var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(stats.pos, 0, 1), var_0_8.Cond.Always, var_0_8.ImVec2(0, 1))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.Alpha, stats.alpha.v)
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowPadding, var_0_8.ImVec2(10, 5))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowRounding, 5)
@@ -40834,14 +40851,6 @@ function reportDraw()
 	end))
 	var_0_8.TrackReportInput()
 
-	if report.do_keyboard_focus and var_0_8.IsItemVisible() then
-		report.do_keyboard_focus = false
-
-		if var_0_24.game_focused then
-			var_0_8.SetKeyboardFocusHere(-1)
-		end
-	end
-
 	if var_1_11 then
 		-- Recheck after InputText: a committed edit must stay visible in this very frame.
 		if var_0_23:decode(report.input.v):isSpace() or report.input.v==report.prefix.v:gsub("%$", "", 1) then
@@ -42113,7 +42122,7 @@ function reconStatsDraw()
 		var_0_8.PushStyleVar(var_0_8.StyleVar.WindowMinSize, var_0_8.ImVec2(240 * var_1_2[recon.scale].win, 334))
 		var_0_8.PushStyleColor(var_0_8.Col.Separator, var_0_8.ImVec4(1, 1, 1, 0.2))
 		var_0_8.PushStyleColor(var_0_8.Col.WindowBg, var_0_8.GetStyle().Colors[var_0_8.Col.ButtonActive])
-		var_0_8.SetNextWindowPos(var_0_8.ImVec2(recon.pos[1], recon.pos[2]), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recon.align], 0.5))
+		var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(recon.pos, var_0_24.condX[recon.align], 0.5), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recon.align], 0.5))
 		var_0_8.PushFont(fontC[var_1_2[recon.scale].font])
 		var_0_8.Begin("##reconst", _, 73)
 		COMPAT.HudMeasureWindow(recon.pos)
@@ -42513,7 +42522,7 @@ function reconStatsDraw()
 		var_0_8.PushStyleVar(var_0_8.StyleVar.WindowMinSize, var_0_8.ImVec2(444 * var_1_25[recon.scale].win, 218))
 		var_0_8.PushStyleColor(var_0_8.Col.Separator, var_0_8.ImVec4(1, 1, 1, 0.2))
 		var_0_8.PushStyleColor(var_0_8.Col.WindowBg, var_0_8.GetStyle().Colors[var_0_8.Col.ButtonActive])
-		var_0_8.SetNextWindowPos(var_0_8.ImVec2(recon.pos[1], recon.pos[2]), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recon.align], 1))
+		var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(recon.pos, var_0_24.condX[recon.align], 1), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recon.align], 1))
 		var_0_8.PushFont(fontC[var_1_25[recon.scale].font])
 		var_0_8.Begin("##reconst", _, 73)
 		COMPAT.HudMeasureWindow(recon.pos)
@@ -43020,7 +43029,7 @@ function reconFPDraw()
 	m.PopStyleVar()
 	m.EndGroup()
 	local bodyHeight=m.GetItemRectSize().y
-	if not overflow and bodyHeight>0 then COMPAT.reconQuickBody={shape=shape,h=bodyHeight} end
+	if not overflow and bodyHeight>0 and not (measured and measured.shape==shape) then COMPAT.reconQuickBody={shape=shape,h=bodyHeight} end
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowPadding, var_0_8.ImVec2(5, 5))
 
 	if var_0_8.BeginPopupModal(var_0_23("Быстрые наказания"), nil, 68) then
@@ -43141,8 +43150,8 @@ function bchat_render()
 	local var_1_0 = COMPAT.HudRowPitch(fontR[bchat.size.v])
 	local var_1_1 = set_alpha(4293848814, bchat.alpha.v)
 	local var_1_2 = set_alpha(4289374890, bchat.alpha.v)
-	local var_1_3 = bchat.pos[1]
-	local var_1_4 = bchat.pos[2]
+	local place = COMPAT.HudWindowPos(bchat.pos, 0, 0)
+	local var_1_3, var_1_4 = place.x, place.y
 	local var_1_5 = 0
 	local var_1_6 = 0
 
@@ -43181,7 +43190,7 @@ function bchat_render()
 	if var_1_6 > 0 and (var_0_24.cursor or recon.cursor) then
 		local var_1_11, var_1_12 = getCursorPos()
 
-		bchat.scrollable = var_1_11 >= bchat.pos[1] and var_1_12 >= bchat.pos[2] and var_1_11 <= var_1_3 + var_1_5 and var_1_12 <= var_1_7
+		bchat.scrollable = var_1_11 >= var_1_3 and var_1_12 >= var_1_4 and var_1_11 <= var_1_3 + var_1_5 and var_1_12 <= var_1_7
 	end
 
 	if bchat.scrollable then
@@ -43396,7 +43405,8 @@ function reconFunDraw()
 
 	var_0_8.EndGroup()
 	local bodyHeight=var_0_8.GetItemRectSize().y
-	if not overflowY and bodyHeight>0 then COMPAT.reconFunctionalBody={shape=shape,h=bodyHeight} end
+	-- One measurement per layout: the rounded height depends on the offset, a new one every frame makes the rows tremble.
+	if not overflowY and bodyHeight>0 and not (measured and measured.shape==shape) then COMPAT.reconFunctionalBody={shape=shape,h=bodyHeight} end
 	var_0_8.End()
 	var_0_8.PopStyleVar(4)
 	var_0_8.PopStyleColor()
@@ -43585,7 +43595,7 @@ function renderGps()
 end
 
 function keysLogger()
-	var_0_8.SetNextWindowPos(var_0_8.ImVec2(recLog.pos[1], recLog.pos[2]), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recLog.align], 1))
+	var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(recLog.pos, var_0_24.condX[recLog.align], 1), var_0_8.Cond.Always, var_0_8.ImVec2(var_0_24.condX[recLog.align], 1))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowMinSize, var_0_8.ImVec2(200, 40))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowPadding, var_0_8.ImVec2(10, 10))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowRounding, 10)
@@ -48238,7 +48248,6 @@ function var_0_22.onShowDialog(arg_1_0, arg_1_1, arg_1_2, arg_1_3, arg_1_4, arg_
 		report.timer = os.clock()
 		report.temp = nil
 		report.do_scroll_reset = true
-		report.do_keyboard_focus = true
 		report.is_demo = false
 		report.translations = {
 			orig = report.text,
@@ -48575,7 +48584,10 @@ tk_ignore = {
 }
 
 function var_0_22.onPlayerDeathNotification(arg_1_0, arg_1_1, arg_1_2)
+	-- The client draws its own list from this packet and has no switch for it.
+	local own = kill.custom.state.v or not quick.b.kill
 	if not sampIsPlayerConnected(arg_1_0) or not sampIsPlayerConnected(arg_1_1) then
+		if own then return false end
 		return {
 			arg_1_0,
 			arg_1_1,
@@ -48626,6 +48638,8 @@ function var_0_22.onPlayerDeathNotification(arg_1_0, arg_1_1, arg_1_2)
 			table.remove(kill.pool, #kill.pool)
 		end
 	end
+
+	if own then return false end
 end
 
 function var_0_22.onSpectatePlayer(arg_1_0, arg_1_1)
@@ -55936,7 +55950,8 @@ function checkers_render()
 			local var_1_0 = iter_1_1.pos.x
 			local var_1_1 = iter_1_1.pos.y
 			COMPAT.HudAlignBegin(iter_1_1.pos, iter_1_1.align)
-			var_1_0 = iter_1_1.pos.x
+			var_1_0, var_1_1 = COMPAT.HudFit(iter_1_1.pos, iter_1_1.align)
+			local fitX, fitY = var_1_0, var_1_1
 			local hudBounds = COMPAT.HudMeasureText(iter_1_1.pos, var_1_0, var_1_1)
 			local checkerSize=COMPAT.CheckerHudSize(iter_1_1.scale.v,25)
 			local var_1_2 = getCheckerHudFont(checkerSize)
@@ -55997,6 +56012,7 @@ function checkers_render()
 					end
 				end
 			end
+			COMPAT.HudFitDone(iter_1_1.pos, fitX, fitY)
 		end
 	end
 end
@@ -57698,7 +57714,7 @@ function renderFontDrawClickableText(arg_1_0, arg_1_1, arg_1_2, arg_1_3, arg_1_4
 		if not queued and not bmpQueued and not monitorQueued then renderFontDrawText(arg_1_1,iter_1_0,drawX,drawY,arg_1_5) end
 		local hitWidth=queued and crisp.width or var_1_7
 		local hitX=drawX
-		COMPAT.HudAlignLine(drawX,hitWidth)
+		COMPAT.HudAlignLine(drawX,hitWidth,drawY,var_1_1)
 		if monitorVisual then
 			local legacyWidth=renderGetFontDrawTextLength(arg_1_1,iter_1_0)
 			local visualX=monitorQueued and monitorX+monitorPlan.inkLeft or drawX
@@ -57753,13 +57769,43 @@ do
 			if width < SW - 8 then left = math.max(4, math.min(left, SW - 4 - width)) end
 			pos.x = math.floor(left + width * (align - 1) / 2 + .5)
 		end
+		if t.align ~= align then
+			-- The edges are kept relative to the anchor, and the anchor is another one now.
+			t.l, t.r = t.left and t.left - pos.x, t.left and t.right - pos.x
+		end
 		t.align, t.x, t.left, t.right = align, pos.x, nil, nil
 		COMPAT.hudAlignTrack = t
 	end
 
-	function COMPAT.HudAlignLine(x, width)
+	-- Where to draw a list so that the block of the last frame is whole on the screen. The saved place stays:
+	-- a list that has grown moves inwards and returns when it is short again.
+	function COMPAT.HudFit(pos, align)
+		local t = tracks[pos]
+		local x, y = pos.x, pos.y
+		if not t or not t.l then return x, y end
+		if align == 3 then
+			x = math.max(x, -t.l)
+			x = math.min(x, SW - t.r)
+		else
+			x = math.min(x, SW - t.r)
+			x = math.max(x, -t.l)
+		end
+		if t.b then y = math.max(math.min(y, SH - t.b), 0) end
+		return x, y
+	end
+
+	function COMPAT.HudFitDone(pos, x, y)
+		local t = tracks[pos]
+		if t and t.left then
+			t.l, t.r = t.left - x, t.right - x
+			t.b, t.bottom = t.bottom and t.bottom - y, nil
+		end
+	end
+
+	function COMPAT.HudAlignLine(x, width, y, height)
 		local t = COMPAT.hudAlignTrack
 		if t then
+			if y then t.bottom = math.max(t.bottom or y + height, y + height) end
 			t.left = math.min(t.left or x, x)
 			t.right = math.max(t.right or x + width, x + width)
 		end
@@ -57772,9 +57818,20 @@ do
 			-- An element that is not drawn now keeps its last measured place.
 			local t = p and tracks[p]
 			local left, right = t and t.left, t and t.right
-			if p then COMPAT.HudAlignBegin(p, align()) end
-			draw(...)
+			local x, y, fx, fy
+			if p then
+				COMPAT.HudAlignBegin(p, align())
+				x, y = p.x, p.y
+				fx, fy = COMPAT.HudFit(p, align())
+				p.x, p.y = fx, fy
+			end
+			local ok, err = pcall(draw, ...)
 			COMPAT.hudAlignTrack = nil
+			if p then
+				COMPAT.HudFitDone(p, fx, fy)
+				p.x, p.y = x, y
+			end
+			if not ok then error(err, 0) end
 			t = p and tracks[p]
 			if t and not t.left then t.left, t.right = left, right end
 		end
@@ -58365,7 +58422,7 @@ function preSpecDraw()
 	local var_1_1 = sampIsPlayerConnected(var_1_0.admin) and sampGetPlayerNickname(var_1_0.admin) or "Unknown"
 	local var_1_2 = sampIsPlayerConnected(var_1_0.player) and sampGetPlayerNickname(var_1_0.player) or "Unknown"
 
-	var_0_8.SetNextWindowPos(var_0_8.ImVec2(aform.pre_spec.pos[1], aform.pre_spec.pos[2]), var_0_8.Cond.Always, var_0_8.ImVec2(0.5, 0.5))
+	var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(aform.pre_spec.pos, 0.5, 0.5), var_0_8.Cond.Always, var_0_8.ImVec2(0.5, 0.5))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowMinSize, var_0_8.ImVec2(350, 0))
 	var_0_8.Begin("##PreSpecPanel", _, var_0_8.WindowFlags.NoTitleBar + var_0_8.WindowFlags.NoScrollbar + var_0_8.WindowFlags.AlwaysAutoResize + var_0_8.WindowFlags.NoFocusOnAppearing + var_0_8.WindowFlags.NoBringToFrontOnFocus)
 	COMPAT.HudMeasureWindow(aform.pre_spec.pos)
@@ -58691,7 +58748,7 @@ function catchOT()
 	end
 
 	var_0_8.SetNextWindowSize(var_0_8.ImVec2(250, 60), var_0_8.Cond.Always)
-	var_0_8.SetNextWindowPos(var_0_8.ImVec2(var_1_0.pos[1], var_1_0.pos[2]), var_0_8.Cond.Always, var_0_8.ImVec2(1, 1))
+	var_0_8.SetNextWindowPos(COMPAT.HudWindowPos(var_1_0.pos, 1, 1, nil, nil, 250 * COMPAT.scale, 60 * COMPAT.scale), var_0_8.Cond.Always, var_0_8.ImVec2(1, 1))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.Alpha, var_1_4)
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowPadding, var_0_8.ImVec2(10, 5))
 	var_0_8.PushStyleVar(var_0_8.StyleVar.WindowRounding, 10)
