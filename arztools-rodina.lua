@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(90)
+script_version_number(91)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -32281,6 +32281,51 @@ function var_0_8.AmenuResetIconButton(enabled, id)
 	return clicked
 end
 
+-- Which sections and items the wheel has
+function var_0_8.AmenuWheelItems()
+	local m,pie,popup=var_0_8,RM_PIE,"##rmWheelItems"
+	if not m.IsPopupOpen(popup) then return end
+	local raw,scale=m._mimgui,COMPAT.scale
+	local dw,dh=getScreenResolution()
+	local pad=m.GetStyle().WindowPadding
+	local viewW,viewH=(tonumber(dw) or SW)/scale,(tonumber(dh) or SH)/scale
+	local width=math.floor(math.min(470,viewW*.92-2*pad.x))
+	local two=width>=400
+	local height=math.floor(math.min(two and 372 or 660,viewH*.92-2*pad.y-60))
+	raw.SetNextWindowSize(raw.ImVec2((width+2*pad.x)*scale,0),m.Cond.Always)
+	raw.SetNextWindowPos(raw.ImVec2(viewW*scale/2,viewH*scale/2),m.Cond.Always,raw.ImVec2(.5,.5))
+	if not m.BeginPopup(popup) then return end
+	m.PushStyleVar(m.StyleVar.ItemSpacing,m.ImVec2(5,6))
+	m.SubTitle(var_0_23("Пункты кругового меню"))
+	m.BeginChild("##rmWheelItemList",m.ImVec2(width,height),false)
+	local function switch(id,disabled)
+		local state={v=not pie.hidden[id]}
+		local was=state.v
+		m.ToggleButton(var_0_23(pie.names[id].."##rmWheel."..id),state,disabled)
+		if state.v~=was then pie.show(id,state.v) end
+	end
+	local columns=two and {{"cheats","checkers","menu"},{"report","recon"}} or {{"cheats","report","checkers","recon","menu"}}
+	for n,column in ipairs(columns) do
+		if n>1 then m.SameLine(math.floor(width/2)) end
+		m.BeginGroup()
+		for _,key in ipairs(column) do
+			for _,section in ipairs(pie.sections) do
+				if section[1]==key then
+					switch(key)
+					m.Indent(22)
+					for _,entry in ipairs(section[3]) do switch(entry[1],pie.hidden[key]) end
+					m.Unindent(22)
+					m.Dummy(m.ImVec2(1,2))
+				end
+			end
+		end
+		m.EndGroup()
+	end
+	m.EndChild()
+	m.PopStyleVar()
+	m.EndPopup()
+end
+
 -- Wheel icon settings
 function var_0_8.AmenuWheelSettings()
 	local m,pie=var_0_8,RM_PIE
@@ -32294,6 +32339,9 @@ function var_0_8.AmenuWheelSettings()
 		pie.beginPlacement()
 	end
 	if enabled then
+		m.SameLine(nil, 6)
+		if m.StatusButton(true,fa.GEAR.."##rmWheelItemsOpen",m.ImVec2(34,22)) then m.OpenPopup("##rmWheelItems") end
+		m.AmenuWheelItems()
 		m.SameLine(nil, 6)
 		COMPAT.HudSizeSlider("pie", math.max(60, math.min(130, m.GetContentRegionAvail().x - 4)))
 	end
@@ -61690,10 +61738,47 @@ do
 		}
 	end
 
-	local function item(label, fn)
-			if piemenu.PieMenuItem(var_0_23(label)) then
+		-- Everything the wheel can show. The settings window lists the same table.
+		PIE.sections = {
+			{"cheats", "Читы", {{"ab", "AirBrake"}, {"cw", "ClickWarp"}, {"wh", "WH игроки"}, {"whveh", "WH транспорт"},
+				{"radar", "Radar Hack"}, {"circle", "Круг"}, {"gm", "GM"}}},
+			{"recon", "Рекон", {{"aw", "AirWarp"}, {"cw", "ClickWarp"}, {"circle", "Круг"}, {"panel", "Интерфейс"}}},
+			{"report", "Репорт", {{"catch", "Ловля репорта"}, {"take", "Взять репорт"}, {"last", "Последний"},
+				{"renot", "Не нарушает"}, {"reyes", "Наказан"}, {"pm", "/pm автору"}, {"mute", "Быстрый мут"}}},
+			{"checkers", "Чекеры", {{"admins", "Админы"}, {"fractions", "Фракции"}}},
+			{"menu", "Админ-меню", {}},
+		}
+		PIE.names, PIE.hidden = {}, {}
+		for _, section in ipairs(PIE.sections) do
+			PIE.names[section[1]] = section[2]
+			for _, entry in ipairs(section[3]) do
+				entry[1] = section[1] .. "." .. entry[1]
+				PIE.names[entry[1]] = entry[2]
+			end
+		end
+
+		local function draw_item(id, fn)
+			if piemenu.PieMenuItem(var_0_23(PIE.names[id])) then
 				local ok, err = pcall(fn)
-				if not ok then COMPAT.warn("pie:" .. label, tostring(err)) end
+				if not ok then COMPAT.warn("pie:" .. id, tostring(err)) end
+			end
+		end
+
+		local function item(id, fn)
+			if not PIE.hidden[id] then PIE.fill[#PIE.fill + 1] = {id, fn} end
+		end
+
+		-- A section without a single item left is not shown at all.
+		local function section(id, fill)
+			if PIE.hidden[id] then return end
+			local list = {}
+			PIE.fill = list
+			fill()
+			if #list == 0 then return end
+			PIE.shown = true
+			if piemenu.BeginPieMenu(var_0_23(PIE.names[id])) then
+				for _, entry in ipairs(list) do draw_item(entry[1], entry[2]) end
+				piemenu.EndPieMenu()
 			end
 		end
 
@@ -61731,7 +61816,7 @@ do
 
 		local function pie_file() return getWorkingDirectory() .. "/Arizona Tools/rmpie.txt" end
 
-		-- Stored center as fractions of screen size, followed by optional visibility.
+		-- Stored center as fractions of screen size, followed by optional visibility; the next line has the items turned off.
 		local function pie_clamp()
 			local margin=40*S*COMPAT.HudScalePercent("pie")*.01
 			local mx,my=math.min(margin,SW/2),math.min(margin,SH/2)
@@ -61748,7 +61833,10 @@ do
 				local f=io.open(pie_file(),"r")
 				if f then
 					local line=f:read("*l") or ""
+					local off=f:read("*l") or ""
 					f:close()
+					PIE.hidden={}
+					for id in (off:match("^off (.*)$") or ""):gmatch("%S+") do PIE.hidden[id]=true end
 					local x,y,visible=line:match("^%s*([%d%.%-]+)%s+([%d%.%-]+)%s*([01]?)%s*$")
 					x,y=tonumber(x),tonumber(y)
 					if x and y then
@@ -61767,12 +61855,20 @@ do
 		local function pie_save()
 			local f=io.open(pie_file(),"w")
 			if f then
-				local wrote=f:write(string.format("%.5f %.5f %d",PIE.x/SW,PIE.y/SH,PIE.enabled and 1 or 0))
+				local off={}
+				for id in pairs(PIE.hidden or {}) do off[#off+1]=id end
+				table.sort(off)
+				local wrote=f:write(string.format("%.5f %.5f %d",PIE.x/SW,PIE.y/SH,PIE.enabled and 1 or 0)
+					..(#off>0 and "\noff "..table.concat(off," ") or ""))
 				if f:close() and wrote then return end
 			end
 			chatError("Не удалось сохранить настройки кругового меню.")
 		end
 		PIE.save=pie_save
+		function PIE.show(id,on)
+			PIE.hidden[id]=not on or nil
+			pie_save()
+		end
 		function PIE.place(x,y) PIE.x,PIE.y=x,y end
 		function PIE.setVisible(value)
 			if not PIE.loadIcon() then return end
@@ -61933,29 +62029,29 @@ do
 				mimgui.SetCursorPos(V2(0, 0))
 				mimgui.Dummy(V2(SW - 60, SH - 60))
 
+				PIE.shown = false
 				if recon.isSpec then
-					if piemenu.BeginPieMenu(var_0_23("Рекон")) then
-                        item("AirWarp",startWarp)
-						item("ClickWarp", act_cw)
-						item("Круг", function()
+					section("recon", function()
+                        item("recon.aw",startWarp)
+						item("recon.cw", act_cw)
+						item("recon.circle", function()
 							local on = not COMPAT.circle_on
 							if on then var_0_58.state.v, var_0_58.work_in_spec.v = true, true end
 							COMPAT.circle_on = on
 						end)
-						item("Интерфейс", function()
+						item("recon.panel", function()
 							recon.b.v = not recon.b.v
 							note("Панель рекона: " .. onoff(recon.b.v))
 						end)
-						piemenu.EndPieMenu()
-					end
-				elseif piemenu.BeginPieMenu(var_0_23("Читы")) then
-					item("AirBrake", act_ab)
-					item("ClickWarp", act_cw)
-					item("WH игроки", function()
+					end)
+				else section("cheats", function()
+					item("cheats.ab", act_ab)
+					item("cheats.cw", act_cw)
+					item("cheats.wh", function()
 						COMPAT.playerWallhack()
 						note("WallHack: " .. onoff(wh.b.v))
 					end)
-					item("WH транспорт", function()
+					item("cheats.whveh", function()
 						-- The link to the player WH hides the own state, as in the menu.
 						local shown = wh.vb.v or wh.vsync.v and wh.b.v
 						wh.vsync.v = false
@@ -61964,52 +62060,56 @@ do
 						quick_save()
 						note("WH на транспорт: " .. onoff(wh.vb.v))
 					end)
-					item("Radar Hack", function()
+					item("cheats.radar", function()
 						radarHack.state.v = not radarHack.state.v
 						quick.b.radarhack = radarHack.state.v
 						quick_save()
 						note("Radar Hack: " .. onoff(radarHack.state.v))
 					end)
 					if var_0_58.state.v then
-						item("Круг", function() COMPAT.circle_on = not COMPAT.circle_on end)
+						item("cheats.circle", function() COMPAT.circle_on = not COMPAT.circle_on end)
 					end
-					item("GM", function()
+					item("cheats.gm", function()
 						cheat.gm.v = not cheat.gm.v
 						quick.b.god = cheat.gm.v
 						quick_save()
 						note("Бессмертие: " .. onoff(cheat.gm.v))
 					end)
-					piemenu.EndPieMenu()
-				end
+				end) end
 
-				if piemenu.BeginPieMenu(var_0_23("Чекеры")) then
-					item("Админы", function()
+				section("report", function()
+					item("report.catch", act_otcatch)
+					item("report.take", function() sampSendChat("/ot") end)
+					item("report.last", COMPAT.reportAction.lastrep)
+					item("report.renot", COMPAT.reportAction.renot)
+					item("report.reyes", COMPAT.reportAction.reyes)
+					item("report.pm", COMPAT.reportAction.pmlast)
+					if check.c_flood ~= nil then item("report.mute", COMPAT.quickMute) end
+				end)
+
+				section("checkers", function()
+					item("checkers.admins", function()
 						admins.set.state.v = not admins.set.state.v
 						quick.b.admins = admins.set.state.v
 						quick_save()
 						note("Админ-чекер: " .. onoff(admins.set.state.v))
 					end)
-					item("Фракции", function()
+					item("checkers.fractions", function()
 						morg.state.v = not morg.state.v
 						quick.b.morg = morg.state.v
 						quick_save()
 						note("Чекер организаций: " .. onoff(morg.state.v))
 					end)
-					piemenu.EndPieMenu()
-				end
+				end)
 
-				if piemenu.BeginPieMenu(var_0_23("Репорт")) then
-					item("Ловля репорта", act_otcatch)
-					item("Взять репорт", function() sampSendChat("/ot") end)
-					item("Последний", COMPAT.reportAction.lastrep)
-					item("Не нарушает", COMPAT.reportAction.renot)
-					item("Наказан", COMPAT.reportAction.reyes)
-					item("/pm автору", COMPAT.reportAction.pmlast)
-					if check.c_flood ~= nil then item("Быстрый мут", COMPAT.quickMute) end
-					piemenu.EndPieMenu()
+				if not PIE.hidden.menu then
+					PIE.shown = true
+					draw_item("menu", function() win.main.v = not win.main.v end)
 				end
-
-				item("Админ-меню", function() win.main.v = not win.main.v end)
+				if not PIE.shown then
+					note("Все пункты кругового меню отключены")
+					mimgui.CloseCurrentPopup()
+				end
 
 				piemenu.EndPiePopup()
 			end

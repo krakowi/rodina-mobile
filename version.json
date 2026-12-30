@@ -1,14 +1,15 @@
 {
-  "latest": 90,
+  "latest": 91,
   "version": "1.9.6",
   "changes": [
-    "После /rec тулс больше не вылетает.",
-    "Пропуск выбора места спавна снова работает: тулс сам выбирает «Место выхода» и входит."
+    "Исправлена установка на телефонах, где появлялась ошибка «пакет недействителен».",
+    "Круговое меню: «Репорт» и «Чекеры» поменяны местами.",
+    "Круговое меню: любой пункт и подпункт можно отключить (шестерёнка в настройках)."
   ],
   "launcher": {
-    "build": 45,
-    "size": 109935512,
-    "sha256": "4b5315647300b28bf4752a1bf93cf1cba73fd9c7e89fa8cae15f37fc375ffaf1",
-    "url": "https://github.com/krakowi/rodina-mobile/releases/download/v18.0.7-r45/rodina-v18.0.7-arm64-r45-arztools89.apk"
+    "build": 46,
+    "size": 109795906,
+    "sha256": "6caa66884f8bf24659d24829f218a92577e855ca2412b063128075c921733a32",
+    "url": "https://github.com/krakowi/rodina-mobile/releases/download/v18.0.7-r46/rodina-v18.0.7-arm64-r46-arztools91.apk"
   }
 }
