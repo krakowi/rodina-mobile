@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(92)
+script_version_number(93)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -128,6 +128,17 @@ do
 		-- Three built-in answers occupy one fixed row. Extra configured templates
 		-- fill three columns; do not resize for transient text or AI measurements.
 		return math.min(COMPAT.reportCanvas.y,256+30*math.ceil(math.max(0,count)/3))
+	end
+	-- The scale is chosen by the height above. The window itself grows with the buttons
+	-- while the screen has room (limit, in logical units), the rest is scrolled.
+	function COMPAT.ReportTextHeight()
+		return math.max(45,math.min(112,REPORT_WIN_H or 45))
+	end
+	function COMPAT.ReportStretchHeight(count,limit)
+		local text,fit=COMPAT.ReportTextHeight(),report.fit
+		local want=256+30*math.ceil(math.max(0,count)/3)+text-45
+		if fit and fit.count==count and fit.text==text then want=math.max(want,fit.height) end
+		return math.min(want,math.max(COMPAT.ReportWindowHeight(count),math.floor(limit)))
 	end
 	function COMPAT.ReportWindowPercent(value)
 		local n=tonumber(value)
@@ -15582,7 +15593,7 @@ setmetatable(admins.list, {
 
 			for iter_1_0, iter_1_1 in ipairs(arg_1_0) do
 				for iter_1_2, iter_1_3 in ipairs(iter_1_1) do
-					if iter_1_3.id == var_1_0 then
+					if iter_1_3.id == var_1_0 and COMPAT.AdminHasId(iter_1_3, var_1_0) then
 						return iter_1_3
 					end
 				end
@@ -15600,6 +15611,39 @@ setmetatable(admins.list, {
 		return nil
 	end,
 })
+
+-- The list keeps IDs until the next /admins, and an ID soon belongs to somebody else.
+function COMPAT.AdminHasId(admin, id)
+	if is_self(id) then return true end
+	local ok, now = pcall(sampGetPlayerNickname, id)
+	if not ok or type(now) ~= "string" or now == "" or type(admin.nick) ~= "string" then return true end
+	local function plain(name) return (name:gsub("%s", "_"):lower()) end
+	local function latin(name) return not name:find("[\128-\255]") end
+	local was = plain(admin.nick)
+	now = plain(now)
+	-- /rusname shows Russian names, /admins prints the account ones.
+	if latin(was) and not latin(now) then
+		now = COMPAT.englishName(id)
+		if not now then return true end
+		now = plain(now)
+	elseif latin(was) ~= latin(now) then
+		return true
+	end
+	return was == now
+end
+
+function COMPAT.ForgetAdminId(id)
+	for _, list in ipairs({ admins.list, admins.queue or {} }) do
+		for _, level in ipairs(list) do
+			for i = #level, 1, -1 do
+				if level[i].id == id then table.remove(level, i) end
+			end
+		end
+	end
+	for name, owner in pairs(var_0_24.players) do
+		if owner == id then var_0_24.players[name] = nil end
+	end
+end
 
 rvanka = {}
 rvanka.state = var_0_8.ImBool(false)
@@ -40605,8 +40649,8 @@ end
 
 function var_0_8.ReportListGeometry(count,gap,budget)
 	local natural=(1+math.ceil(math.max(0,count)/3))*(25+gap)+3
-	local visible=math.max(1,math.min(natural,300,math.max(32,budget)))
-	return visible,natural>visible
+	local visible=math.max(1,math.min(natural,math.max(32,budget)))
+	return visible,natural>visible,natural
 end
 
 function var_0_8.AnchorReportEducation(anchor,parentHeight,width,height,viewportHeight)
@@ -40691,14 +40735,15 @@ function reportDraw()
 	var_0_8.PushStyleColor(var_0_8.Col.TitleBgActive, var_0_8.GetStyle().Colors[var_0_8.Col.Button])
 	local reportViewportHeight,reportViewportWidth=var_0_8.CenterReportOnAppearance()
 	local canvas=COMPAT.reportCanvas
-	-- Only the user's configured template rows affect height. Keep width and
-	-- global report scale fixed; text/AI animation cannot shrink the parent.
-	local canvasHeight=COMPAT.ReportWindowHeight(#report.otvet)
+	-- The template rows and the question affect height. Keep width and
+	-- global report scale fixed; AI animation cannot resize the parent.
+	local reserve=(report.is_demo or quick.edu.report) and 0 or 95
+	local canvasHeight=COMPAT.ReportStretchHeight(#report.otvet,reportViewportHeight*.98/COMPAT.scale-reserve)
 	var_0_8.SetNextWindowSize(var_0_8.ImVec2(canvas.x,canvasHeight),var_0_8.Cond.Always)
 	var_0_8.PlaceReportAboveKeyboard(reportViewportHeight)
 	var_0_8.Begin(var_1_0, _, var_0_8.WindowFlags.NoTitleBar + var_0_8.WindowFlags.NoCollapse + var_0_8.WindowFlags.NoResize)
 	if not report.lift.raised then var_0_8.ClampReportWindow(reportViewportWidth,reportViewportHeight) end
-	local reportGap=var_0_8.GetStyle().ItemSpacing.y
+	local reportGap=var_0_8.GetStyle().ItemSpacing.y/COMPAT.scale
 	local footerY=canvasHeight-10-30-2*reportGap-3
 	var_0_8.PushFont(fontC[20])
 	var_0_8.AlignedText(fa.COMMENT_DOTS .. "  " .. var_0_23((report.is_demo and "Тестовая ж" or "Ж") .. "алоба в репорт"), 2)
@@ -40778,7 +40823,7 @@ function reportDraw()
 
 	var_0_8.PushStyleColor(var_0_8.Col.ChildWindowBg, var_0_8.GetStyle().Colors[var_0_8.Col.FrameBg])
 	var_0_8.PushStyleVar(var_0_8.StyleVar.ChildWindowRounding, 5)
-	var_0_8.BeginChild("txrp", var_0_8.ImVec2(var_0_8.GetWindowContentRegionWidth(), math.max(45,math.min(112,REPORT_WIN_H or 45))), true)
+	var_0_8.BeginChild("txrp", var_0_8.ImVec2(var_0_8.GetWindowContentRegionWidth(), COMPAT.ReportTextHeight()), true)
 	var_0_8.SetCursorPos(var_0_8.ImVec2(7, 3))
 	var_0_8.BeginGroup()
 
@@ -41219,7 +41264,10 @@ function reportDraw()
 	end
 
 	local listBudget=math.floor(footerY-var_0_8.GetCursorPosY()-2*reportGap)
-	local var_1_48,listOverflow=var_0_8.ReportListGeometry(#report.otvet,reportGap,listBudget)
+	local var_1_48,listOverflow,listNatural=var_0_8.ReportListGeometry(#report.otvet,reportGap,listBudget)
+	if net.rodina_ai.status=="ready" then
+		report.fit={count=#report.otvet,text=COMPAT.ReportTextHeight(),height=math.ceil(canvasHeight+listNatural-listBudget)}
+	end
 	local var_1_49 = listOverflow and 0 or var_0_8.WindowFlags.NoScrollWithMouse
 
 	var_0_8.BeginChild("##report_answers_list", var_0_8.ImVec2(var_0_8.GetContentRegionAvail().x, var_1_48), false, var_1_49)
@@ -45547,6 +45595,7 @@ function var_0_22.onPlayerQuit(arg_1_0, arg_1_1)
 	if tonumber(arg_1_0) then COMPAT.forgetNames(tonumber(arg_1_0)) end
 	aform.cancelPlayer(arg_1_0)
 	if not tonumber(arg_1_0) or not sampIsPlayerConnected(arg_1_0) then
+		if tonumber(arg_1_0) then COMPAT.ForgetAdminId(tonumber(arg_1_0)) end
 		return
 	end
 
@@ -45627,6 +45676,7 @@ function var_0_22.onPlayerJoin(arg_1_0, arg_1_1, arg_1_2, arg_1_3)
 
 	local var_1_0 = string.gsub(arg_1_3, "%s", "_")
 
+	COMPAT.ForgetAdminId(tonumber(arg_1_0))
 	var_0_24.players[var_1_0] = arg_1_0
 	COMPAT.observeName(arg_1_0,arg_1_3,true)
 
@@ -61243,12 +61293,15 @@ do
 		return dz
 	end
 
-	local function setPlayerCarCoordinatesFixed(x, y, z)
-		local ox, oy, oz = getCharCoordinates(PLAYER_PED)
-		setCharCoordinates(PLAYER_PED, ox, oy, oz)
-
-		local nx, ny, nz = getCharCoordinates(PLAYER_PED)
-		setCharCoordinates(PLAYER_PED, x - (nx - ox), y - (ny - oy), z - (nz - oz))
+	-- The steering of the game may be a stick or arrows with pedals.
+	local function car_stick()
+		local fx, fy = stick("WIDGET_VEHICLE_STEER_ANALOG")
+		if fx == 0 and fy == 0 then
+			local function on(name) return widget_pressed(name) and 1 or 0 end
+			fx = on("WIDGET_VEHICLE_STEER_RIGHT") - on("WIDGET_VEHICLE_STEER_LEFT")
+			fy = on("WIDGET_BRAKE") - on("WIDGET_ACCELERATE")
+		end
+		return fx, fy
 	end
 
 	local function processAB()
@@ -61271,13 +61324,22 @@ do
 			freezeCarPosition(car, true)
 			setCarCollision(car, false)
 
-			local fx, fy = stick("WIDGET_VEHICLE_STEER_ANALOG")
-			local x, y, z = getCharCoordinates(PLAYER_PED)
+			local fx, fy = car_stick()
+			-- freezeCarPosition only clears the speed: the car sinks a little every frame. Its place is
+			-- kept here, a place read back would sink with it. A far jump sideways is a teleport.
+			local cx, cy, cz = getCarCoordinates(car)
+			local at = AB.car_at
+			if not at or at.car ~= car or math.abs(at.x - cx) + math.abs(at.y - cy) > 5 + sp * 2 then
+				at = { car = car, x = cx, y = cy, z = cz }
+				AB.car_at = at
+			end
+			local x, y, z = at.x, at.y, at.z
 			local nx = x - math.sin(h) * sp * fy + math.cos(h) * sp * fx
 			local ny = y - math.cos(h) * sp * fy - math.sin(h) * sp * fx
 			local nz = z + special()
 
-			setPlayerCarCoordinatesFixed(nx, ny, nz)
+			at.x, at.y, at.z = nx, ny, nz
+			setCarCoordinates(car, nx, ny, nz)
 			setCarHeading(car, math.deg(-h))
 			restoreCameraJumpcut()
 		else
@@ -61287,6 +61349,7 @@ do
 			end
 
 			AB.was_in_car = false
+			AB.car_at = nil
 
 			freezeCharPosition(PLAYER_PED, true)
 			setCharCollision(PLAYER_PED, false)
@@ -61313,6 +61376,7 @@ do
 	function toggleAirbrake(on, silent)
         print("[Flight] AirBrake "..tostring(on))
         controls.update(on and 1 or 0)
+		AB.car_at = nil
 		if silent ~= false then
 			pcall(function()
 				pushinfo.show(var_0_23("AirBrake: ") .. (on and "{90FF90}ON" or "{FF9090}OFF"))
