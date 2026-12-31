@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(94)
+script_version_number(97)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -61204,6 +61204,7 @@ do
         local active=(warp~=nil or airbrake.b==true) and authed() and not isPauseMenuActive()
         -- Пауза или потеря авторизации: cheatAB может не вызываться, снимаем блокировку здесь.
         if not active and controls.block then controls.block(false) end
+        if not active and controls.carKeys then controls.carKeys(false) end
         return active
     end,function(self)
         self.HideCursor=true
@@ -61281,12 +61282,71 @@ do
 		return fx, fy
 	end
 
+	-- isWidgetPressed of the loader answers only for a finger held half a second or moved. The game
+	-- takes a button as pressed from the first frame: state 0 with a finger on it. nil: cannot be read.
+	local hasFfi, ffi = pcall(require, "ffi")
+	local function widget(id)
+		local get = rawget(_G, "getWidget")
+		if not hasFfi or type(get) ~= "function" then return end
+		local ok, p = pcall(get, id)
+		if not ok or type(p) ~= "number" or p < 65536 or p >= 2 ^ 47 or p % 8 ~= 0 then return end
+		local function at(kind, o) return ffi.cast(kind, ffi.cast("uintptr_t", p + o)) end
+		local w = {
+			state = at("int32_t*", 0x64), a = at("int32_t*", 0x7c), b = at("int32_t*", 0x80),
+			hold = at("int32_t*", 0x78), on = at("uint8_t*", 0x6c), fade = at("uint16_t*", 0x3c)
+		}
+		if w.state[0] < 0 or w.state[0] > 3 or w.a[0] < -1 or w.a[0] > 9 or w.b[0] < -1 or w.b[0] > 9 or w.on[0] > 1 then return end
+		return w
+	end
+
+	local function touched(id)
+		local w = widget(id)
+		if w then return w.state[0] == 0 and w.a[0] ~= -1 end
+	end
+
+	-- Brake and handbrake, blocked the same way as controls.block does it with the gas and the punch:
+	-- plus takes the place of the brake, minus the place of the gas. The horn, the lights and the nitro,
+	-- shown with the engine on, are of no use in the air. The exit and the view stay.
+	local pedals = {}
+	function controls.carKeys(on)
+		if not on and not next(pedals) then return end
+		for _, id in ipairs({ 7, 8, 9, 10, 16 }) do
+			local w = widget(id)
+			if on and w then
+				if w.fade[0] ~= 0 or w.on[0] == 1 then w.fade[0] = 1 end
+				if w.a[0] == -1 and w.b[0] == -1 then
+					w.state[0] = 3
+					pedals[id] = true
+				end
+			elseif not on and pedals[id] then
+				if w and w.state[0] == 3 then w.state[0] = 1 end
+				pedals[id] = nil
+			end
+		end
+	end
+
+	-- With arrows there is no stick to fly forward, the pedals stay then.
+	local function has_stick()
+		local w = widget(2)
+		return w ~= nil and w.on[0] == 1
+	end
+
+	-- A finger held half a second on the screen (slot 3) makes the client look back from the car. The car
+	-- follows the camera here, so both kept turning. 1 is a hold being counted, 2 a counted one, 0 a drag.
+	local function no_look_back()
+		local w = widget(3)
+		if w and (w.hold[0] == 1 or w.hold[0] == 2) then w.hold[0] = 0 end
+	end
+	controls.carStick, controls.noLookBack = has_stick, no_look_back
+
 	local function special()
 		local dz = 0
 		local sp = AB.spd.v
+		-- Slots of the up and down buttons of the launcher.
+		local up, down = controls.down(1), controls.down(2)
 
-		if controls.down(1) then dz = dz + sp / 2 end
-		if controls.down(2) then dz = dz - sp / 2 end
+		if up or touched(24) then dz = dz + sp / 2 end
+		if down or touched(25) then dz = dz - sp / 2 end
 
 		if widget_pressed("WIDGET_VIDEO_POKER_ADD_COIN") then
 			AB.spd.v = math.min(AB.spd.v + 0.01, 5)
@@ -61301,14 +61361,18 @@ do
 		return dz
 	end
 
-	-- The steering of the game may be a stick or arrows with pedals.
+	-- The client steers a car with the same stick as a walk, or with arrows. The pedals add to both.
 	local function car_stick()
-		local fx, fy = stick("WIDGET_VEHICLE_STEER_ANALOG")
-		if fx == 0 and fy == 0 then
-			local function on(name) return widget_pressed(name) and 1 or 0 end
-			fx = on("WIDGET_VEHICLE_STEER_RIGHT") - on("WIDGET_VEHICLE_STEER_LEFT")
-			fy = on("WIDGET_BRAKE") - on("WIDGET_ACCELERATE")
+		local function on(name)
+			local id = rawget(_G, name)
+			if id == nil then return 0 end
+			local now = touched(id)
+			if now == nil then now = isWidgetPressed(id) end
+			return now and 1 or 0
 		end
+		local fx, fy = stick("WIDGET_PED_MOVE")
+		if fx == 0 then fx = on("WIDGET_VEHICLE_STEER_RIGHT") - on("WIDGET_VEHICLE_STEER_LEFT") end
+		if fy == 0 then fy = on("WIDGET_BRAKE") - on("WIDGET_ACCELERATE") end
 		return fx, fy
 	end
 
@@ -61385,6 +61449,7 @@ do
 	function toggleAirbrake(on, silent)
         print("[Flight] AirBrake "..tostring(on))
         controls.update(on and 1 or 0)
+        if not on then controls.carKeys(false) end
 		AB.car_at = nil
 		if silent ~= false then
 			pcall(function()
@@ -61440,9 +61505,14 @@ do
 		end
 
 		controls.update(1)
-        -- Бег и удар не срабатывают, пока AirBrake управляется пешком. В машине слот 0 - газ.
+        -- Бег и удар не срабатывают, пока включён AirBrake: на их местах вверх и вниз. В машине
+        -- с джойстиком так же, там это тормоз и газ.
         if controls.block then
-            controls.block(not isCharInAnyCar(PLAYER_PED) and not isPauseMenuActive())
+            local inCar = isCharInAnyCar(PLAYER_PED)
+            local on = not isPauseMenuActive() and (not inCar or controls.carStick())
+            controls.block(on)
+            controls.carKeys(on and inCar)
+            if inCar then controls.noLookBack() end
         end
         local ok, err = pcall(processAB)
 		if not ok then airbrake.b=false toggleAirbrake(false) COMPAT.warn("AirBrake", tostring(err)) end
