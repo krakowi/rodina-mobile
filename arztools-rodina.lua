@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(98)
+script_version_number(99)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -52596,7 +52596,11 @@ function COMPAT.WhNative()
 		ctx[5], ctx[6], ctx[7], ctx[8] = base + 0x1471c6c, base + 0x1471f54, base + 0x14729b8, base + 0x147cdb8
 		ctx[9] = base + 0x2d5bc20
 		ctx[0] = native.address
-		if ffi.C.monethook_hook_enable(native.address, ffi.cast("uintptr_t", code), ffi.cast("uintptr_t*", ctx)) ~= 0 then error("hook") end
+		-- After a reload or an update of the script the routine of the previous run may still be in place,
+		-- and the loader refuses a second one at the same address. Without ours this call changes nothing.
+		local released = ffi.C.monethook_hook_disable(native.address)
+		local state = ffi.C.monethook_hook_enable(native.address, ffi.cast("uintptr_t", code), ffi.cast("uintptr_t*", ctx))
+		if state ~= 0 then error(("hook %x %x"):format(state, released)) end
 		return native
 	end)
 
