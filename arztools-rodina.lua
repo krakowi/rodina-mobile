@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(93)
+script_version_number(94)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -60536,6 +60536,14 @@ do
 		if h and doesCharExist(h) then setCharCoordinates(h, x, y, z) end
 	end
 
+	-- setCarCoordinates of the loader calls an address of an older client and crashes the game.
+	-- setCharCoordinates moves the car of the ped and has the right ones; other cars stay.
+	setCarCoordinates = function(c, x, y, z)
+		if isCharInAnyCar(PLAYER_PED) and storeCarCharIsInNoSave(PLAYER_PED) == c then
+			setCharCoordinates(PLAYER_PED, x, y, z)
+		end
+	end
+
 	setVehicleCoordinatesDontResetAnim = function(c, x, y, z)
 		if c and doesVehicleExist(c) then setCarCoordinates(c, x, y, z) end
 	end
@@ -61339,7 +61347,8 @@ do
 			local nz = z + special()
 
 			at.x, at.y, at.z = nx, ny, nz
-			setCarCoordinates(car, nx, ny, nz)
+			-- With a driver in the car it moves the car itself.
+			setCharCoordinates(PLAYER_PED, nx, ny, nz)
 			setCarHeading(car, math.deg(-h))
 			restoreCameraJumpcut()
 		else
