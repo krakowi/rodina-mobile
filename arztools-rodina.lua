@@ -12,7 +12,7 @@ BETA = false
 
 script_name("Arizona Tools | Rodina Mobile")
 script_author("Arizona Games")
-script_version_number(97)
+script_version_number(98)
 script_version("1.9.6")
 script_url("https://arztools.tech")
 script_properties("work-in-pause")
@@ -30866,7 +30866,7 @@ function update.download()
 		var_0_24.netlog(2,tag,"Обновление не установлено: "..reason)
 	end
 	var_0_24.netlog(0,tag,"Загрузка новой версии..")
-	asyncHttpRequest("GET",url,{headers={["user-agent"]=net.user_agent.tools}},function(response)
+	local function install(response)
 		if response.status_code~=200 then return fail("HTTP "..tostring(response.status_code)) end
 		local body=response.text
 		if type(body)~="string" or #body<100000 then return fail("файл пустой или неполный") end
@@ -30903,9 +30903,28 @@ function update.download()
 				thisScript():unload()
 			end
 		end)
-	end,function()
-		fail("ошибка сети")
-	end)
+	end
+	-- Сначала файл из Releases: только такие скачивания GitHub считает. Не вышло - файл из репозитория.
+	local asked=false
+	local function plain(reason)
+		if asked then return end
+		asked=true
+		print("[RM] UPDATE-LOAD: Releases: "..tostring(reason)..", беру файл из репозитория")
+		asyncHttpRequest("GET",url,{headers={["user-agent"]=net.user_agent.tools}},install,function()
+			fail("ошибка сети")
+		end)
+	end
+	local loaded,https=pcall(require,"rodina_https")
+	if not loaded or type(https)~="table" or type(https.get)~="function" then
+		plain("нет модуля")
+		return true
+	end
+	local release=("https://github.com/krakowi/rodina-mobile/releases/download/v%d-arztools/arztools-rodina.lua"):format(build)
+	local ok=pcall(https.get,release,function(response)
+		if response.status_code~=200 then return plain(response.status_code) end
+		install(response)
+	end,plain)
+	if not ok then plain("ошибка") end
 	return true
 end
 
